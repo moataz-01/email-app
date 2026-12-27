@@ -16,7 +16,15 @@ class StreamImapSocket implements ImapSocket
 
     private float $deadline = 0;
 
-    public function __construct(private readonly float $maxDurationSeconds = 20.0, private readonly ?string $caFile = null) {}
+    /**
+     * @param  float  $maxDurationSeconds  The whole connection must finish within this time.
+     * @param  int  $maxLineBytes  The longest line accepted, CRLF included. IMAP responses stay under 8 KiB; downloaded POP3 messages may need more.
+     */
+    public function __construct(
+        private readonly float $maxDurationSeconds = 20.0,
+        private readonly ?string $caFile = null,
+        private readonly int $maxLineBytes = 8191,
+    ) {}
 
     public function connect(string $host, int $port, float $timeoutSeconds): void
     {
@@ -96,20 +104,49 @@ class StreamImapSocket implements ImapSocket
             throw new ImapProtocolException;
         }
 
-        $this->applyTimeout($this->stream, $timeoutSeconds);
-
-        $line = @fgets($this->stream, 8192);
-        $meta = stream_get_meta_data($this->stream);
-
-        if ($meta['timed_out']) {
-            throw new ImapTimeoutException;
+        $line = '';
+        while (($remaining = $this->maxLineBytes - strlen($line)) > 0) {
+            $this->applyTimeout($this->stream, $timeoutSeconds);
+            $chunk = @fgets($this->stream, min(8192, $remaining + 1));
+            if (stream_get_meta_data($this->stream)['timed_out']) {
+                throw new ImapTimeoutException;
+            }
+            if ($chunk === false) {
+                throw new ImapProtocolException;
+            }
+            $line .= $chunk;
+            if (str_ends_with($chunk, "\n")) {
+                break;
+            }
         }
 
-        if ($line === false || ! str_ends_with($line, "\r\n")) {
+        if (! str_ends_with($line, "\r\n")) {
             throw new ImapProtocolException;
         }
 
         return $line;
+    }
+
+    public function readBytes(int $length, float $timeoutSeconds): string
+    {
+        if ($this->stream === null || $length < 0 || $length > 52_428_800) {
+            throw new ImapProtocolException;
+        }
+
+        $data = '';
+        while (strlen($data) < $length) {
+            $this->applyTimeout($this->stream, $timeoutSeconds);
+            $chunk = @fread($this->stream, max(1, min(8192, $length - strlen($data))));
+            if (stream_get_meta_data($this->stream)['timed_out']) {
+                throw new ImapTimeoutException;
+            }
+            if ($chunk === false || $chunk === '') {
+                throw new ImapProtocolException;
+            }
+            $data .= $chunk;
+        }
+
+        return $data;
     }
 
     public function close(): void

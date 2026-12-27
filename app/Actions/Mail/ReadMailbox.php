@@ -5,15 +5,19 @@ namespace App\Actions\Mail;
 use App\Models\MailAccount;
 use App\Models\Mailbox;
 use App\Models\MailMessage;
+use App\Services\Mail\Html\MailHtmlRenderer;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 class ReadMailbox
 {
+    public function __construct(private MailHtmlRenderer $html = new MailHtmlRenderer) {}
+
     /** @return array<string, mixed> */
     public function read(?int $accountId, ?int $mailboxId, ?int $messageId, string $view, string $search, ?string $cursor): array
     {
         $accounts = MailAccount::query()->orderBy('id')
-            ->get(['id', 'name', 'email', 'provider', 'status', 'last_synced_at']);
+            ->get(['id', 'name', 'email', 'provider', 'status', 'last_synced_at', 'sync_status', 'sync_error']);
 
         if ($accountId !== null) {
             abort_unless($accounts->contains('id', $accountId), 404);
@@ -49,12 +53,24 @@ class ReadMailbox
 
         $selected = null;
         if ($messageId !== null) {
-            $message = (clone $messages)->withCount('attachments')->with(['body:id,mail_message_id,text', 'recipients', 'attachments'])->findOrFail($messageId);
+            $message = (clone $messages)->withCount('attachments')->with([
+                'body' => fn (Relation $query) => $query->select(['id', 'mail_message_id', 'text', 'html', 'notice'])->selectRaw('raw IS NOT NULL AS has_source'),
+                'recipients',
+                'attachments' => fn (Relation $query) => $query->select(['id', 'mail_message_id', 'filename', 'mime_type', 'size'])->selectRaw('content IS NOT NULL AS is_downloadable'),
+            ])->findOrFail($messageId);
+            $html = $message->body?->html;
             $selected = [
                 ...$this->summary($message),
                 'text' => $message->body?->text,
+                'has_html' => $html !== null,
+                'has_remote_images' => $html !== null && $this->html->hasRemoteContent($html),
+                'content_notice' => $message->body?->notice,
+                'has_source' => (bool) $message->body?->getAttribute('has_source'),
                 'recipients' => $message->recipients->map->only(['kind', 'name', 'email']),
-                'attachments' => $message->attachments->map->only(['id', 'filename', 'mime_type', 'size']),
+                'attachments' => $message->attachments->map(fn ($attachment): array => [
+                    ...$attachment->only(['id', 'filename', 'mime_type', 'size']),
+                    'is_downloadable' => (bool) $attachment->getAttribute('is_downloadable'),
+                ]),
             ];
         }
 

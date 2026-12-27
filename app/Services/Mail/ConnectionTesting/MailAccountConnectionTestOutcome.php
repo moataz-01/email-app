@@ -6,10 +6,14 @@ final readonly class MailAccountConnectionTestOutcome
 {
     public bool $successful;
 
+    /**
+     * @param  string  $incomingProtocol  The label of the incoming server's protocol: IMAP or POP3.
+     */
     public function __construct(
-        public ConnectionTestResult $imap,
+        public ConnectionTestResult $incoming,
         public ConnectionTestResult $smtp,
+        public string $incomingProtocol = 'IMAP',
     ) {
-        $this->successful = $imap->successful && $smtp->successful;
+        $this->successful = $incoming->successful && $smtp->successful;
     }
 }

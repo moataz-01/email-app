@@ -2,6 +2,7 @@
 
 use App\Contracts\CredentialCipher;
 use App\Contracts\ImapConnectionTester;
+use App\Contracts\Pop3ConnectionTester;
 use App\Contracts\SmtpConnectionTester;
 use App\Exceptions\CredentialStorageUnavailable;
 use App\Models\MailAccount;
@@ -13,6 +14,7 @@ use Inertia\DevTools\DevTools;
 use Inertia\DevTools\EntriesRepository;
 use Tests\Fakes\FakeCredentialCipher;
 use Tests\Fakes\FakeImapConnectionTester;
+use Tests\Fakes\FakePop3ConnectionTester;
 use Tests\Fakes\FakeSmtpConnectionTester;
 
 function createConfiguredMailAccount(array $overrides = []): MailAccount
@@ -171,3 +173,32 @@ test('saving an account now points the user at testing the connection instead of
         'smtp_username' => 'me@example.test', 'smtp_password' => 'smtp-password-value',
     ])->assertInertiaFlash('toast.message', 'Account settings saved. Test the connection to make sure it works.');
 });
+
+test('POP3 accounts test their POP3 and SMTP servers with the saved passwords', function (ConnectionTestResult $pop3Result, string $toastType, string $message, string $pop3Status) {
+    $account = MailAccount::factory()->pop3()->create();
+    app(CredentialStore::class)->put($account, ['pop3_password' => 'pop3-secret', 'smtp_password' => 'smtp-secret']);
+    $pop3 = new FakePop3ConnectionTester($pop3Result);
+    $imap = new FakeImapConnectionTester;
+    $this->instance(Pop3ConnectionTester::class, $pop3);
+    $this->instance(ImapConnectionTester::class, $imap);
+    $this->instance(SmtpConnectionTester::class, new FakeSmtpConnectionTester(ConnectionTestResult::success()));
+
+    $this->post("/accounts/{$account->id}/test-connection")->assertRedirect('/accounts')
+        ->assertInertiaFlash('toast.type', $toastType)->assertInertiaFlash('toast.message', $message);
+
+    expect($pop3->calls)->toHaveCount(1)
+        ->and($pop3->calls[0]->host)->toBe('pop.example.test')
+        ->and($pop3->calls[0]->port)->toBe(995)
+        ->and($pop3->calls[0]->password)->toBe('pop3-secret')
+        ->and($imap->calls)->toBeEmpty();
+    $account->refresh();
+    expect($account->pop3_status)->toBe($pop3Status)
+        ->and($account->imap_status)->toBeNull()
+        ->and($account->smtp_status)->toBe('connected');
+})->with([
+    'both servers work' => [ConnectionTestResult::success(), 'success', 'Connection test succeeded for POP3 and SMTP.', 'connected'],
+    'POP3 login rejected' => [
+        ConnectionTestResult::failure(ConnectionFailureReason::AuthenticationFailed), 'error',
+        'Connection test failed. POP3: The username or password was rejected.', 'failed',
+    ],
+]);

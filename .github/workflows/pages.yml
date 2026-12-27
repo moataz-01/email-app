@@ -1,0 +1,46 @@
+name: pages
+
+# Publishes the homepage and privacy policy in docs/site. Run it by hand from the Actions tab.
+# It needs "GitHub Actions" as the source under Settings > Pages, and stops while owner details are missing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check owner details
+        run: bash .github/scripts/check-owner-details.sh docs/site
+
+      - name: Add the app icon
+        run: cp public/favicon.svg docs/site/favicon.svg
+
+      - name: Upload pages
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: docs/site
+
+      - name: Publish pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

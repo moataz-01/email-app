@@ -58,8 +58,33 @@ if ($mode === 'oversized') {
         fwrite($client, "{$tag} NO rejected\r\n");
     } else {
         fwrite($client, "{$tag} OK authenticated\r\n");
-        $tag = explode(' ', fgets($client) ?: '')[0];
-        @fwrite($client, "* BYE closing\r\n{$tag} OK logged out\r\n");
+        if (in_array($mode, ['literal', 'large-literal'], true)) {
+            $line = fgets($client);
+            $tag = explode(' ', $line ?: '')[0];
+            fwrite($client, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n{$tag} OK list\r\n");
+            $line = fgets($client);
+            $tag = explode(' ', $line ?: '')[0];
+            fwrite($client, "* OK [UIDVALIDITY 7] valid\r\n* OK [UIDNEXT 2] next\r\n{$tag} OK examine\r\n");
+            $line = fgets($client);
+            $tag = explode(' ', $line ?: '')[0];
+            fwrite($client, "* SEARCH 1\r\n{$tag} OK search\r\n");
+            $line = fgets($client);
+            $tag = explode(' ', $line ?: '')[0];
+            $raw = "From: Test <test@example.test>\r\nSubject: Literal\r\n\r\nHello";
+            if ($mode === 'large-literal') {
+                $raw .= str_repeat('x', 3 * 1024 * 1024);
+            }
+            fwrite($client, '* 1 FETCH (UID 1 FLAGS () RFC822.SIZE '.strlen($raw).' BODY[] {'.strlen($raw)."}\r\n");
+            fwrite($client, substr($raw, 0, 10));
+            usleep(10_000);
+            for ($offset = 10; $offset < strlen($raw); $offset += 8192) {
+                fwrite($client, substr($raw, $offset, 8192));
+            }
+            fwrite($client, ")\r\n{$tag} OK fetch\r\n");
+        } else {
+            $tag = explode(' ', fgets($client) ?: '')[0];
+            @fwrite($client, "* BYE closing\r\n{$tag} OK logged out\r\n");
+        }
     }
 }
 fclose($client);

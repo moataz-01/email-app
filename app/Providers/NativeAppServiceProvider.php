@@ -2,8 +2,8 @@
 
 namespace App\Providers;
 
+use App\Actions\OpenMainWindow;
 use Native\Desktop\Contracts\ProvidesPhpIni;
-use Native\Desktop\Facades\Window;
 
 class NativeAppServiceProvider implements ProvidesPhpIni
 {
@@ -13,12 +13,7 @@ class NativeAppServiceProvider implements ProvidesPhpIni
      */
     public function boot(): void
     {
-        Window::open()
-            ->route('home')
-            ->width(1440)
-            ->height(900)
-            ->minWidth(800)
-            ->minHeight(600);
+        app(OpenMainWindow::class)->handle();
     }
 
     /**

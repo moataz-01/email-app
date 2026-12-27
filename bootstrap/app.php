@@ -17,7 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
-        $middleware->trimStrings(except: ['imap_password', 'smtp_password']);
+        $middleware->trimStrings(except: ['imap_password', 'pop3_password', 'smtp_password']);
 
         $middleware->web(prepend: [EnsureLocalWorkspace::class], append: [
             HandleAppearance::class,
@@ -26,7 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['imap_password', 'smtp_password']);
+        $exceptions->dontFlash(['imap_password', 'pop3_password', 'smtp_password']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

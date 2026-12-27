@@ -40,6 +40,20 @@ class ScriptedImapSocket implements ImapSocket
         return $this->responses[$this->readIndex++];
     }
 
+    public function readBytes(int $length, float $timeoutSeconds): string
+    {
+        if (! array_key_exists($this->readIndex, $this->responses)) {
+            throw new ImapTimeoutException;
+        }
+
+        $bytes = $this->responses[$this->readIndex++];
+        if (strlen($bytes) !== $length) {
+            throw new ImapTimeoutException;
+        }
+
+        return $bytes;
+    }
+
     public function close(): void
     {
         $this->closed = true;

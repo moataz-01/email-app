@@ -24,6 +24,12 @@ test('returning installations open the local inbox without a session', function 
     $this->assertGuest();
 });
 
+test('pages receive the installed version so people can report it', function () {
+    config(['nativephp.version' => '1.2.3']);
+
+    $this->get('/accounts/create')->assertInertia(fn (Assert $page) => $page->where('version', '1.2.3'));
+});
+
 test('account configuration no longer needs a user record', function () {
     $account = MailAccount::factory()->create();
     $this->assertDatabaseCount('users', 0);

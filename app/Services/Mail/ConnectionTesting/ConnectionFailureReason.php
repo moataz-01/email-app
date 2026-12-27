@@ -10,6 +10,7 @@ enum ConnectionFailureReason: string
     case AuthenticationFailed = 'AuthenticationFailed';
     case AuthenticationUnsupported = 'AuthenticationUnsupported';
     case ProtocolError = 'ProtocolError';
+    case ServerBusy = 'ServerBusy';
     case Timeout = 'Timeout';
     case Unknown = 'Unknown';
 
@@ -22,6 +23,7 @@ enum ConnectionFailureReason: string
             self::AuthenticationFailed => 'The username or password was rejected.',
             self::AuthenticationUnsupported => 'This server requires an authentication method this test does not support. Use OAuth sign-in if required by your provider.',
             self::ProtocolError => 'The server responded unexpectedly.',
+            self::ServerBusy => 'The server is busy, or the mailbox is open in another app. Try again in a few minutes.',
             self::Timeout => 'The server did not respond in time.',
             self::Unknown => 'The connection attempt failed.',
         };

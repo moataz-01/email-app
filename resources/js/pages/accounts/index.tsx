@@ -1,16 +1,136 @@
-import { Form, Head, Link } from '@inertiajs/react';
-import { ArrowRight, Mail, Plug, Plus } from 'lucide-react';
+import { Form, Head, Link, router } from '@inertiajs/react';
+import {
+    ArrowRight,
+    Mail,
+    Pencil,
+    Plug,
+    Plus,
+    RefreshCw,
+    Trash2,
+} from 'lucide-react';
+import { useEffect } from 'react';
+import { SignInButton } from '@/components/accounts/sign-in-button';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import WorkspaceLayout from '@/layouts/workspace-layout';
 import { dashboard } from '@/routes';
-import { create, testConnection } from '@/routes/accounts';
+import { create, destroy, edit, testConnection } from '@/routes/accounts';
 import { create as testImap } from '@/routes/connections/imap';
+import { sync } from '@/routes/mail';
+import { syncsMail } from '@/lib/mail-accounts';
+import type { SignInProvider } from '@/lib/mail-accounts';
 import type { MailAccount } from '@/types/mail';
+
+function hasEditableServerSettings(account: MailAccount): boolean {
+    return (
+        (account.provider === 'imap_smtp' ||
+            account.provider === 'pop3_smtp') &&
+        account.status !== 'demo'
+    );
+}
+
+/** For POP3 accounts: how Letter treats the copies left on the server. */
+function serverCopiesLabel(account: MailAccount): string | null {
+    if (account.provider !== 'pop3_smtp') {
+        return null;
+    }
+
+    return account.pop3_delete_after_days === null
+        ? 'POP3 · Copies stay on the server'
+        : `POP3 · Server copies removed ${account.pop3_delete_after_days} days after downloading`;
+}
+
+/** Shown only after the provider revoked the account's sign-in. */
+function SignInAgainButton({
+    account,
+    signInProviders,
+}: {
+    account: MailAccount;
+    signInProviders: Record<SignInProvider, boolean>;
+}) {
+    const provider =
+        account.provider === 'gmail' || account.provider === 'microsoft'
+            ? account.provider
+            : null;
+    if (account.status !== 'needs_sign_in' || provider === null) {
+        return null;
+    }
+
+    return (
+        <SignInButton
+            provider={provider}
+            available={signInProviders[provider]}
+            loginHint={account.email}
+            label="Sign in again"
+        />
+    );
+}
+
+function RemoveAccountDialog({ account }: { account: MailAccount }) {
+    return (
+        <Dialog>
+            <DialogTrigger asChild>
+                <Button
+                    variant="outline"
+                    aria-label={`Remove ${account.email}`}
+                >
+                    <Trash2 className="size-4" />
+                    Remove
+                </Button>
+            </DialogTrigger>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Remove {account.email}?</DialogTitle>
+                    <DialogDescription>
+                        This deletes the account’s downloaded mail and saved
+                        passwords from this device. Mail on your provider’s
+                        server is not affected, and you can add the account
+                        again later.
+                        {account.pop3_delete_after_days !== null &&
+                            ' Messages Letter has already removed from the server exist only here and will be deleted for good.'}
+                    </DialogDescription>
+                </DialogHeader>
+                <Form {...destroy.form(account.id)}>
+                    {({ processing }) => (
+                        <DialogFooter>
+                            <DialogClose asChild>
+                                <Button type="button" variant="outline">
+                                    Cancel
+                                </Button>
+                            </DialogClose>
+                            <Button
+                                type="submit"
+                                variant="destructive"
+                                disabled={processing}
+                            >
+                                {processing ? <Spinner /> : <Trash2 />}
+                                {processing ? 'Removing…' : 'Remove account'}
+                            </Button>
+                        </DialogFooter>
+                    )}
+                </Form>
+            </DialogContent>
+        </Dialog>
+    );
+}
 
 function connectionStatusLabel(account: MailAccount): string {
     if (account.status === 'demo') {
         return 'Sample account · No provider connected';
+    }
+
+    if (account.status === 'needs_sign_in') {
+        return 'Signed out · Sign in again to keep using this account';
     }
 
     if (account.status === 'connected') {
@@ -20,8 +140,13 @@ function connectionStatusLabel(account: MailAccount): string {
     }
 
     if (account.status === 'connection_failed') {
+        const incoming = account.provider === 'pop3_smtp' ? 'POP3' : 'IMAP';
+        const incomingStatus =
+            account.provider === 'pop3_smtp'
+                ? account.pop3_status
+                : account.imap_status;
         const failedProtocols = [
-            account.imap_status !== 'connected' ? 'IMAP' : null,
+            incomingStatus !== 'connected' ? incoming : null,
             account.smtp_status !== 'connected' ? 'SMTP' : null,
         ].filter(Boolean);
 
@@ -33,7 +158,29 @@ function connectionStatusLabel(account: MailAccount): string {
     return 'Settings saved · Not connected';
 }
 
-export default function Accounts({ accounts }: { accounts: MailAccount[] }) {
+export default function Accounts({
+    accounts,
+    signInProviders,
+}: {
+    accounts: MailAccount[];
+    signInProviders: Record<SignInProvider, boolean>;
+}) {
+    const syncing = accounts.some(
+        (account) =>
+            account.sync_status === 'queued' ||
+            account.sync_status === 'syncing',
+    );
+    useEffect(() => {
+        if (!syncing) {
+            return;
+        }
+        const interval = window.setInterval(
+            () => router.reload({ only: ['accounts'] }),
+            4000,
+        );
+        return () => window.clearInterval(interval);
+    }, [syncing]);
+
     return (
         <WorkspaceLayout>
             <Head title="Email accounts" />
@@ -101,9 +248,57 @@ export default function Accounts({ accounts }: { accounts: MailAccount[] }) {
                                     <p className="text-muted-foreground mt-2 text-xs">
                                         {connectionStatusLabel(account)}
                                     </p>
+                                    {serverCopiesLabel(account) && (
+                                        <p className="text-muted-foreground mt-1 text-xs">
+                                            {serverCopiesLabel(account)}
+                                        </p>
+                                    )}
+                                    <p
+                                        className="text-muted-foreground mt-1 text-xs"
+                                        role="status"
+                                    >
+                                        {account.sync_error ??
+                                            (account.sync_status === 'queued' ||
+                                            account.sync_status === 'syncing'
+                                                ? 'Syncing mail…'
+                                                : account.last_synced_at
+                                                  ? `Last synced ${new Date(account.last_synced_at).toLocaleString()}`
+                                                  : 'Mail has not been synced yet')}
+                                    </p>
                                 </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
+                                <SignInAgainButton
+                                    account={account}
+                                    signInProviders={signInProviders}
+                                />
+                                {syncsMail(account) && (
+                                    <Form {...sync.form()}>
+                                        {({ processing }) => (
+                                            <>
+                                                <input
+                                                    type="hidden"
+                                                    name="account"
+                                                    value={account.id}
+                                                />
+                                                <Button
+                                                    type="submit"
+                                                    variant="outline"
+                                                    disabled={
+                                                        processing ||
+                                                        account.sync_status ===
+                                                            'queued' ||
+                                                        account.sync_status ===
+                                                            'syncing'
+                                                    }
+                                                >
+                                                    <RefreshCw className="size-4" />
+                                                    Sync now
+                                                </Button>
+                                            </>
+                                        )}
+                                    </Form>
+                                )}
                                 {account.status !== 'demo' && (
                                     <Form {...testConnection.form(account.id)}>
                                         {({ processing }) => (
@@ -124,6 +319,15 @@ export default function Accounts({ accounts }: { accounts: MailAccount[] }) {
                                         )}
                                     </Form>
                                 )}
+                                {hasEditableServerSettings(account) && (
+                                    <Button asChild variant="outline">
+                                        <Link href={edit(account.id)}>
+                                            <Pencil className="size-4" />
+                                            Edit
+                                        </Link>
+                                    </Button>
+                                )}
+                                <RemoveAccountDialog account={account} />
                                 <Button asChild variant="outline">
                                     <Link
                                         href={dashboard({
