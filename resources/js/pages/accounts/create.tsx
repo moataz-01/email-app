@@ -35,15 +35,34 @@ const INCOMING_CHOICES: {
     },
 ];
 
-function discoveryMessage(settings: DiscoveredMailSettings | null): string {
+function discoveryMessage(
+    settings: DiscoveredMailSettings | null,
+    signInProviders: Record<SignInProvider, boolean>,
+): string {
     if (settings === null) {
-        return 'No published settings were found for this address. Enter the server details from your email provider.';
+        return 'No server settings were found for this address. Enter the server details from your email provider.';
+    }
+    if (settings.sign_in !== null && !signInProviders[settings.sign_in]) {
+        const provider = settings.sign_in === 'gmail' ? 'Google' : 'Microsoft';
+
+        return `${provider} hosts this address, so it needs Sign in with ${provider}. That isn’t set up in this build of Letter, so you can’t add this account yet.`;
     }
     if (settings.sign_in === 'gmail') {
         return 'Gmail and Google Workspace addresses use Sign in with Google, above.';
     }
     if (settings.sign_in === 'microsoft') {
         return 'Outlook and Microsoft 365 addresses use Sign in with Microsoft, above.';
+    }
+
+    if (settings.source === 'probe') {
+        const found =
+            settings.imap === null
+                ? 'Your provider publishes no settings, but a POP3 server on your domain answered securely, so POP3 is selected.'
+                : 'Your provider publishes no settings, but mail servers on your domain answered securely.';
+
+        return settings.smtp
+            ? `${found} Check the settings with your provider, then enter your passwords.`
+            : `${found} Enter the outgoing (SMTP) server details from your provider.`;
     }
 
     if (settings.imap === null && settings.pop3 !== null) {
@@ -88,7 +107,9 @@ export default function CreateAccount({
                     ) {
                         setIncoming('pop3');
                     }
-                    setDiscoveryNotice(discoveryMessage(response.settings));
+                    setDiscoveryNotice(
+                        discoveryMessage(response.settings, signInProviders),
+                    );
                 },
                 onHttpException: (response) => {
                     if (response.status === 429) {
@@ -270,7 +291,7 @@ export default function CreateAccount({
                                 className="text-muted-foreground max-w-md text-xs leading-5"
                             >
                                 {discoveryNotice ??
-                                    'Looks up your provider’s published settings. Only your email domain is shared.'}
+                                    'Looks up your provider’s server settings. Only your email domain is shared.'}
                             </p>
                         </div>
                         <fieldset className="grid gap-3">

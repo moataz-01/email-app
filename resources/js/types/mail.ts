@@ -99,7 +99,7 @@ export type ServerSettingsValues = {
 };
 
 export type DiscoveredMailSettings = {
-    source: 'known' | 'autoconfig' | 'ispdb' | 'mx' | 'srv';
+    source: 'known' | 'autoconfig' | 'ispdb' | 'mx' | 'srv' | 'probe';
     sign_in: 'gmail' | 'microsoft' | null;
     imap: ServerSettingsValues | null;
     smtp: ServerSettingsValues | null;

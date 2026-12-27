@@ -1,5 +1,28 @@
 # Email client implementation ledger
 
+## Server settings for domains that publish nothing (2026-12-27)
+
+Repository findings: after installing 0.1.0, the owner reported that server settings were not detected. The installed app's own PHP finds the settings of Yahoo, iCloud, GMX, Fastmail and Zoho, so the lookup works. It stops when a domain has no autoconfig, ISPDB entry, usable MX provider or SRV records, which is common for company and web-hosting domains. For addresses hosted by Google or Microsoft, the page pointed to a sign-in button that is switched off in builds without client IDs.
+
+Objective: suggest working settings for domains that publish none, without sending anything about the user, and say plainly when an address can't be added yet.
+
+Definition of Done:
+
+- [x] When every published source is empty, Letter tries `mail.`, `imap.` and `pop.` names, and the mail exchanger if it is in the address's own domain. Another company's server is never suggested.
+- [x] A server is suggested only when it answers with the right greeting over TLS with a valid certificate. SMTP on port 587 must switch to TLS. Nothing is signed in to, and neither the address nor a password is sent.
+- [x] No new server is tried more than 20 seconds after the lookup started, and each attempt ends within 5 seconds, not counting the system's own DNS lookup.
+- [x] The page says that such settings were found by trying, and asks the user to check them. For Google and Microsoft addresses it says when that sign-in isn't set up in this build.
+- [x] The privacy policy draft describes the new lookup.
+- [x] Relevant tests, PHPStan, Pint, TypeScript, lint and build pass.
+- [ ] Not verified: the owner's own domain, and the change inside a packaged app.
+
+Verification evidence:
+
+- Tests were written first. Five discovery tests failed because no names were tried, and all 13 probe tests failed because the class did not exist. Breaking the domain, lookalike-domain, time-limit and STARTTLS rules on purpose makes a test fail; the STARTTLS test had to be strengthened for that.
+- One existing test changed: "an address with no published settings returns nothing to prefill" now uses a fake probe, so that it does not reach the network.
+- With the installed app's PHP and certificate list, the probe accepted live IMAP, POP3 and SMTP servers of GMX and Fastmail. It refused an expired certificate, a certificate for another name, a web server and a name that does not exist. With every published source emptied, the lookup found the IMAP and SMTP servers of GMX, Fastmail and Zoho in about 10 seconds each.
+- In the browser, the Microsoft message came from a real lookup. The message for settings found by trying was checked with a simulated answer.
+
 ## M10 — Release readiness (2026-12-27)
 
 Repository findings:
@@ -19,7 +42,7 @@ Objective: make a tagged release produce correct, checked installers for Windows
 
 Definition of Done, recorded before implementation:
 
-- [ ] (Written, not yet run on GitHub.) A `v*` tag runs the tests, builds Windows x64 and both Mac architectures without publishing, checks the results, and only then creates one draft GitHub release with every file. Any failure creates no release.
+- [x] A `v*` tag runs the tests, builds Windows x64 and both Mac architectures without publishing, checks the results, and only then creates one draft GitHub release with every file. Any failure creates no release.
 - [x] The checks fail when an installer or update file is missing, when the update file does not match the installers, or when signing is configured but a signature or notarization is not valid. Without signing secrets the build still works and is clearly reported as unsigned.
 - [x] The bundle leaves out development files, server-rendering output and private local files.
 - [x] A queued job is never handed to a second worker while the first may still be running.
@@ -37,6 +60,7 @@ Verification evidence — M10:
     - The version step refuses `v1.0`, `v1.0.0-beta.1`, `v01.0.0`, the placeholder app ID and missing release notes. The signing step accepts none or all of a system's secrets and stops on a partial set.
     - `check-installers.sh` passed a mock two-architecture Mac build and refused nine broken ones: a missing Intel zip, a changed file, an update file with one architecture, a wrong version, missing PHP, a build secret in the app, the server-rendering bundle, a missing Intel app, and debugging left on.
     - The signature and notarization steps need real certificates and have not been run.
+    - On GitHub, the first `v0.1.0` run failed and created no release: PHP for Windows starts without `fileinfo` and `zip`, which Composer needs. After enabling them, the tests, the Windows build and both Mac builds passed, and the workflow created one unsigned draft pre-release with 12 files. The Mac job needed a second attempt, because GitHub had no free Mac runner.
 - Windows build from a clean copy, with the workflow's own environment step, version 0.1.0 and a test app ID: `composer install`, `npm ci` and `native:build win x64` gave `Letter-0.1.0-setup.exe` (150 MB), its block map and `latest.yml` without publishing anything. The real output passed `check-installers.sh`.
 - The packaged app was started from the build folder, not through the installer:
     - First start: 43 seconds to the account page, with all 16 migrations run. Next start: 9 seconds.
