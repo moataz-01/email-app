@@ -67,8 +67,11 @@
                     you ask Letter to find your server details. Letter looks up
                     the part of your address after the @ sign in the DNS, on
                     that domain’s own website and in Mozilla’s public directory
-                    (autoconfig.thunderbird.net). It does not send your full
-                    address or your password.
+                    (autoconfig.thunderbird.net). If none of them has your
+                    settings, Letter also connects to common mail server names
+                    in that domain, such as mail.example.com, to see whether
+                    they answer. It does not send your full address or your
+                    password.
                 </li>
                 <li>
                     <strong>GitHub,</strong> when Letter starts, to check for a

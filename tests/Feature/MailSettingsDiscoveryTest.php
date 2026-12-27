@@ -1,9 +1,11 @@
 <?php
 
 use App\Contracts\DnsResolver;
+use App\Contracts\MailServerProbe;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\Fakes\FakeDnsResolver;
+use Tests\Fakes\FakeMailServerProbe;
 
 function autoconfigDocument(string $servers): string
 {
@@ -223,6 +225,7 @@ test('an address with no published settings returns nothing to prefill', functio
     Http::preventStrayRequests();
     Http::fake(domainWithoutPublishedSettings());
     $this->instance(DnsResolver::class, new FakeDnsResolver);
+    $this->instance(MailServerProbe::class, new FakeMailServerProbe);
 
     $response = $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test']);
 
@@ -296,4 +299,93 @@ test('POP3 DNS service records are used when a domain publishes no IMAP record',
         'smtp' => ['host' => 'smtp.example.test', 'port' => 465, 'encryption' => 'tls', 'username' => 'casey.lee@example.test'],
         'pop3' => ['host' => 'pop.example.test', 'port' => 995, 'encryption' => 'tls', 'username' => 'casey.lee@example.test'],
     ]]);
+});
+
+test('common server names are tried when a domain publishes nothing', function () {
+    Http::preventStrayRequests();
+    Http::fake(domainWithoutPublishedSettings());
+    $this->instance(DnsResolver::class, new FakeDnsResolver);
+    $probe = new FakeMailServerProbe(['imap imap.example.test:993 tls', 'smtp smtp.example.test:587 starttls']);
+    $this->instance(MailServerProbe::class, $probe);
+
+    $response = $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test']);
+
+    $response->assertOk()->assertExactJson(['settings' => [
+        'source' => 'probe', 'sign_in' => null,
+        'imap' => ['host' => 'imap.example.test', 'port' => 993, 'encryption' => 'tls', 'username' => 'casey.lee@example.test'],
+        'smtp' => ['host' => 'smtp.example.test', 'port' => 587, 'encryption' => 'starttls', 'username' => 'casey.lee@example.test'],
+        'pop3' => null,
+    ]]);
+    expect($probe->tried)->toBe([
+        'imap mail.example.test:993 tls',
+        'imap imap.example.test:993 tls',
+        'smtp imap.example.test:465 tls',
+        'smtp imap.example.test:587 starttls',
+        'smtp smtp.example.test:465 tls',
+        'smtp smtp.example.test:587 starttls',
+    ]);
+});
+
+test('POP3 server names are tried when no IMAP server answers', function () {
+    Http::preventStrayRequests();
+    Http::fake(domainWithoutPublishedSettings());
+    $this->instance(DnsResolver::class, new FakeDnsResolver);
+    $this->instance(MailServerProbe::class, new FakeMailServerProbe(['pop3 pop.example.test:995 tls']));
+
+    $response = $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test']);
+
+    $response->assertOk()->assertExactJson(['settings' => [
+        'source' => 'probe', 'sign_in' => null, 'imap' => null, 'smtp' => null,
+        'pop3' => ['host' => 'pop.example.test', 'port' => 995, 'encryption' => 'tls', 'username' => 'casey.lee@example.test'],
+    ]]);
+});
+
+test('a mail exchanger is tried only when it belongs to the address’s own domain', function (string $mailExchanger, bool $tried) {
+    Http::preventStrayRequests();
+    Http::fake([
+        ...domainWithoutPublishedSettings(),
+        'https://autoconfig.thunderbird.net/v1.1/*' => Http::response('', 404),
+    ]);
+    $this->instance(DnsResolver::class, new FakeDnsResolver(['example.test' => [$mailExchanger]]));
+    $probe = new FakeMailServerProbe;
+    $this->instance(MailServerProbe::class, $probe);
+
+    $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test'])->assertOk();
+
+    expect(in_array('imap '.strtolower($mailExchanger).':993 tls', $probe->tried, true))->toBe($tried);
+})->with([
+    'the domain itself' => ['example.test', true],
+    'a server in the domain' => ['MX1.example.test', true],
+    'another company' => ['mx.elsewhere.test', false],
+    'a lookalike domain' => ['mx.notexample.test', false],
+    'an invalid hostname' => ['bad_name.example.test', false],
+]);
+
+test('server names are never tried when settings are published', function () {
+    Http::preventStrayRequests();
+    Http::fake([
+        ...domainWithoutPublishedSettings(),
+        'https://autoconfig.thunderbird.net/v1.1/example.test' => Http::response(autoconfigDocument(standardAutoconfigServers())),
+    ]);
+    $this->instance(DnsResolver::class, new FakeDnsResolver);
+    $probe = new FakeMailServerProbe;
+    $this->instance(MailServerProbe::class, $probe);
+
+    $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test'])->assertOk();
+
+    expect($probe->tried)->toBe([]);
+});
+
+test('trying server names stops at the time limit', function () {
+    Http::preventStrayRequests();
+    Http::fake(domainWithoutPublishedSettings());
+    $this->freezeTime();
+    $this->instance(DnsResolver::class, new FakeDnsResolver);
+    $probe = new FakeMailServerProbe(['pop3 pop.example.test:995 tls'], fn () => $this->travel(10)->seconds());
+    $this->instance(MailServerProbe::class, $probe);
+
+    $response = $this->postJson('/accounts/discover', ['email' => 'casey.lee@example.test']);
+
+    $response->assertOk()->assertExactJson(['settings' => null]);
+    expect($probe->tried)->toHaveCount(2);
 });

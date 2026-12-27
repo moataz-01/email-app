@@ -5,7 +5,7 @@ namespace App\Services\Mail\Discovery;
 final readonly class DiscoveredMailSettings
 {
     /**
-     * @param  string  $source  Where the settings came from: known, autoconfig, ispdb, mx or srv.
+     * @param  string  $source  Where the settings came from: known, autoconfig, ispdb, mx, srv or probe.
      * @param  string|null  $signInProvider  The OAuth provider the address must sign in with, instead of a password.
      */
     public function __construct(
