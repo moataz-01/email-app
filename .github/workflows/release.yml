@@ -141,6 +141,8 @@ jobs:
         with:
           # NativePHP bundles the PHP minor version that runs the build.
           php-version: '8.4'
+          # PHP for Windows starts without these, and Composer refuses to install packages that need them.
+          extensions: fileinfo, zip
           tools: composer:v2
           coverage: none
 
