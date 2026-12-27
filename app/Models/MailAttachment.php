@@ -4,11 +4,13 @@ namespace App\Models;
 
 use Database\Factories\MailAttachmentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['mail_message_id', 'provider_id', 'filename', 'mime_type', 'size', 'content_id'])]
+#[Fillable(['mail_message_id', 'provider_id', 'filename', 'mime_type', 'size', 'content_id', 'content'])]
+#[Hidden(['content'])]
 class MailAttachment extends Model
 {
     /** @use HasFactory<MailAttachmentFactory> */

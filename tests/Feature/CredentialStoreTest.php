@@ -6,6 +6,8 @@ use App\Models\MailAccount;
 use App\Services\Credentials\CredentialStore;
 use App\Services\Credentials\NativeCredentialCipher;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Native\Desktop\System;
 use Tests\Fakes\FakeCredentialCipher;
 
 test('credential rotation replaces protected values without leaving orphaned records', function () {
@@ -49,4 +51,39 @@ test('native encryption fails closed outside the desktop runtime', function () {
     $cipher = app(NativeCredentialCipher::class);
     expect($cipher->available())->toBeFalse();
     expect(fn () => $cipher->encrypt('private'))->toThrow(CredentialStorageUnavailable::class);
+});
+
+test('native encryption protects credentials with the OS keystore on Windows and macOS', function (string $osFamily) {
+    config(['nativephp-internal.running' => true, 'nativephp-internal.api_url' => 'http://native.test/']);
+    Http::preventStrayRequests();
+    Http::fake([
+        'http://native.test/system/can-encrypt' => Http::response(['result' => true]),
+        'http://native.test/system/encrypt' => Http::response(['result' => 'b3MtcHJvdGVjdGVk']),
+    ]);
+    $cipher = new NativeCredentialCipher(app(System::class), $osFamily);
+
+    $ciphertext = $cipher->encrypt('private');
+
+    expect($ciphertext)->toBe('b3MtcHJvdGVjdGVk');
+})->with(['Windows', 'Darwin']);
+
+test('native encryption fails closed on macOS when the keychain refuses encryption', function () {
+    config(['nativephp-internal.running' => true, 'nativephp-internal.api_url' => 'http://native.test/']);
+    Http::preventStrayRequests();
+    Http::fake(['http://native.test/system/can-encrypt' => Http::response(['result' => false])]);
+    $cipher = new NativeCredentialCipher(app(System::class), 'Darwin');
+
+    expect(fn () => $cipher->encrypt('private'))->toThrow(CredentialStorageUnavailable::class);
+});
+
+test('native encryption fails closed on Linux without consulting the bridge', function () {
+    config(['nativephp-internal.running' => true, 'nativephp-internal.api_url' => 'http://native.test/']);
+    Http::preventStrayRequests();
+    Http::fake(['http://native.test/system/can-encrypt' => Http::response(['result' => true])]);
+    $cipher = new NativeCredentialCipher(app(System::class), 'Linux');
+
+    $available = $cipher->available();
+
+    expect($available)->toBeFalse();
+    Http::assertNothingSent();
 });

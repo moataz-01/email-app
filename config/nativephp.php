@@ -25,8 +25,12 @@ return [
      *
      * This would allow you to open your application using a URL like:
      * nativephp://some/path
+     *
+     * Letter opens no links this way. NativePHP keeps a single running copy
+     * on Windows only when a scheme is set, and two copies would share one
+     * mail database. See App\Listeners\ShowMainWindow.
      */
-    'deeplink_scheme' => env('NATIVEPHP_DEEPLINK_SCHEME'),
+    'deeplink_scheme' => env('NATIVEPHP_DEEPLINK_SCHEME', 'letter-mail'),
 
     /**
      * The author of your application.
@@ -41,12 +45,12 @@ return [
     /**
      * The description of your application.
      */
-    'description' => env('NATIVEPHP_APP_DESCRIPTION', 'An awesome app built with NativePHP'),
+    'description' => env('NATIVEPHP_APP_DESCRIPTION', 'A private desktop email client that keeps your mail on your computer.'),
 
     /**
      * The Website of your application.
      */
-    'website' => env('NATIVEPHP_APP_WEBSITE', 'https://nativephp.com'),
+    'website' => env('NATIVEPHP_APP_WEBSITE'),
 
     /**
      * The default service provider for your application. This provider
@@ -89,6 +93,31 @@ return [
         'node_modules',
         '*/tests',
         'bootstrap/cache/*.php',
+
+        // Development files that users do not need.
+        'tests',
+        'docs',
+        '.agents',
+        '.ai',
+        '.claude',
+        '.codex',
+        '.github',
+        '.vscode',
+        '.mcp.json',
+        'AGENTS.md',
+        'CLAUDE.md',
+        'boost.json',
+        'opencode.json',
+
+        // Files from this machine: other environments, private storage and keys.
+        '.env.*',
+        'public/hot',
+        'storage/app/private/*',
+        'storage/*.key',
+        'storage/pail',
+
+        // With this bundle present, Inertia would post page props, mail included, to a local port.
+        'bootstrap/ssr',
     ],
 
     /**
@@ -107,7 +136,7 @@ return [
          * Supported: "github", "s3", "spaces"
          * Note: The "s3" provider is compatible with S3-compatible services like Cloudflare R2.
          */
-        'default' => env('NATIVEPHP_UPDATER_PROVIDER', 'spaces'),
+        'default' => env('NATIVEPHP_UPDATER_PROVIDER', 'github'),
 
         'providers' => [
             'github' => [
@@ -156,7 +185,7 @@ return [
     'queue_workers' => [
         'default' => [
             'queues' => ['default'],
-            'memory_limit' => 128,
+            'memory_limit' => 512,
             'timeout' => 60,
             'sleep' => 3,
         ],

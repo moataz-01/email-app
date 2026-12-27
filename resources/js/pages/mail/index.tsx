@@ -1,4 +1,12 @@
-import { Form, Head, Link, router } from '@inertiajs/react';
+import {
+    Form,
+    Head,
+    Link,
+    router,
+    useHttp,
+    usePage,
+    usePoll,
+} from '@inertiajs/react';
 import {
     ChevronLeft,
     ChevronRight,
@@ -14,6 +22,8 @@ import {
     WifiOff,
 } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { ComposeMessageDialog } from '@/components/mail/compose-message-dialog';
+import { DeleteForGoodDialog } from '@/components/mail/message-actions';
 import { MailSidebar } from '@/components/mail/mail-sidebar';
 import { MessageList } from '@/components/mail/message-list';
 import { ReadingPane } from '@/components/mail/reading-pane';
@@ -27,10 +37,17 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAppearance } from '@/hooks/use-appearance';
+import { useMessageChanges } from '@/hooks/use-message-changes';
+import { canSendFrom, syncsMail } from '@/lib/mail-accounts';
 import { cn } from '@/lib/utils';
 import { dashboard } from '@/routes';
 import { index as accountSettings } from '@/routes/accounts';
-import type { MailPage } from '@/types/mail';
+import { composition, sync } from '@/routes/mail';
+import type {
+    MailComposition,
+    MailCompositionMode,
+    MailPage,
+} from '@/types/mail';
 
 function subscribeConnectivity(callback: () => void) {
     window.addEventListener('online', callback);
@@ -48,8 +65,54 @@ export default function MailIndex({
     messages,
     selectedMessage,
 }: MailPage) {
+    const { version } = usePage().props;
     const [sidebarOpen, setSidebarOpen] = useState(true);
-    const [notice, setNotice] = useState<'compose' | 'help' | null>(null);
+    const [notice, setNotice] = useState<'help' | null>(null);
+    const [composeOpen, setComposeOpen] = useState(false);
+    const [compositionVersion, setCompositionVersion] = useState(0);
+    const [composeDraft, setComposeDraft] = useState<MailComposition | null>(
+        null,
+    );
+    const [composeError, setComposeError] = useState<string | null>(null);
+    const compositionRequest = useHttp<Record<string, never>, MailComposition>(
+        {},
+    );
+
+    async function startComposition(mode: MailCompositionMode) {
+        if (!selectedMessage || compositionRequest.processing) {
+            return;
+        }
+        setComposeError(null);
+        try {
+            const draft = await compositionRequest.get(
+                composition(
+                    {
+                        account: selectedMessage.mail_account_id,
+                        message: selectedMessage.id,
+                    },
+                    { query: { mode } },
+                ).url,
+            );
+            setComposeDraft(draft);
+            setCompositionVersion((version) => version + 1);
+            setComposeOpen(true);
+        } catch {
+            setComposeError(
+                'Could not prepare this message. Reload the cached inbox and try again.',
+            );
+        }
+    }
+    const messageChanges = useMessageChanges();
+    const { change } = messageChanges;
+    const openUnreadId =
+        selectedMessage && !selectedMessage.is_read ? selectedMessage.id : null;
+    useEffect(() => {
+        if (openUnreadId !== null) {
+            change([openUnreadId], 'mark_read', { quiet: true });
+        }
+        // Mark read once per opened message, not whenever the change helper is recreated.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [openUnreadId]);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState(false);
     const { resolvedAppearance, updateAppearance } = useAppearance();
@@ -75,9 +138,30 @@ export default function MailIndex({
             networkError();
         };
     }, []);
+    const syncInProgress = accounts.some(
+        (account) =>
+            account.sync_status === 'queued' ||
+            account.sync_status === 'syncing',
+    );
+    // The scheduler syncs in the background; this shows what it saved. It reads only the local cache.
+    usePoll(60_000, { only: ['accounts', 'mailboxes', 'messages'] });
+    useEffect(() => {
+        if (!syncInProgress) {
+            return;
+        }
+        const interval = window.setInterval(
+            () =>
+                router.reload({ only: ['accounts', 'mailboxes', 'messages'] }),
+            4000,
+        );
+        return () => window.clearInterval(interval);
+    }, [syncInProgress]);
     const currentAccount = accounts.find(
         (account) => account.id === filters.account,
     );
+    const canSync = filters.account
+        ? currentAccount !== undefined && syncsMail(currentAccount)
+        : accounts.some(syncsMail);
     const title =
         mailboxes.find((mailbox) => mailbox.id === filters.mailbox)?.name ??
         (filters.view === 'starred'
@@ -162,7 +246,7 @@ export default function MailIndex({
                         variant="ghost"
                         size="icon"
                         className="hidden sm:inline-flex"
-                        aria-label="About this workspace"
+                        aria-label="About Letter"
                         onClick={() => setNotice('help')}
                     >
                         <CircleHelp className="size-5" />
@@ -228,7 +312,10 @@ export default function MailIndex({
                     >
                         <div className="px-4 pb-3">
                             <Button
-                                onClick={() => setNotice('compose')}
+                                onClick={() => {
+                                    setComposeDraft(null);
+                                    setComposeOpen(true);
+                                }}
                                 className="h-14 gap-3 rounded-2xl bg-teal-100 px-6 text-teal-950 shadow-none hover:bg-teal-200 dark:bg-teal-900 dark:text-teal-50 dark:hover:bg-teal-800"
                             >
                                 <Pencil className="size-5" />
@@ -274,21 +361,46 @@ export default function MailIndex({
                             </span>
                         </div>
                         <div className="flex h-12 shrink-0 items-center justify-between px-3">
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Reload cached messages"
-                                title="Reload cached messages"
-                                disabled={loading}
-                                onClick={() => router.reload()}
-                            >
-                                <RefreshCw
-                                    className={cn(
-                                        'size-4',
-                                        loading && 'animate-spin',
-                                    )}
-                                />
-                            </Button>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={
+                                        !online || syncInProgress || !canSync
+                                    }
+                                    onClick={() =>
+                                        router.post(
+                                            sync().url,
+                                            filters.account
+                                                ? { account: filters.account }
+                                                : {},
+                                            {
+                                                preserveScroll: true,
+                                                preserveState: true,
+                                            },
+                                        )
+                                    }
+                                >
+                                    <RefreshCw
+                                        className={cn(
+                                            'size-4',
+                                            syncInProgress && 'animate-spin',
+                                        )}
+                                    />
+                                    {syncInProgress ? 'Syncing…' : 'Sync now'}
+                                </Button>
+                                <span
+                                    role="status"
+                                    className="text-muted-foreground text-xs"
+                                >
+                                    {currentAccount?.sync_error ??
+                                        (syncInProgress
+                                            ? 'Fetching mail'
+                                            : currentAccount?.last_synced_at
+                                              ? `Last synced ${new Date(currentAccount.last_synced_at).toLocaleString()}`
+                                              : '')}
+                                </span>
+                            </div>
                             <div className="flex items-center gap-2">
                                 <span className="text-muted-foreground pr-2 text-xs">
                                     {messages.data.length} messages on this page
@@ -359,6 +471,11 @@ export default function MailIndex({
                                 filters={filters}
                                 selectedId={selectedMessage?.id}
                                 hasAccounts={accounts.length > 0}
+                                mailboxes={mailboxes}
+                                changing={messageChanges.processing}
+                                onChange={(ids, action, mailbox, onSuccess) =>
+                                    change(ids, action, { mailbox, onSuccess })
+                                }
                             />
                         )}
                         <footer className="text-muted-foreground flex shrink-0 items-center justify-between gap-2 border-t px-5 py-3 text-[11px]">
@@ -367,16 +484,52 @@ export default function MailIndex({
                                     (account) => account.status === 'demo',
                                 )
                                     ? 'Sample workspace · No provider connected'
-                                    : 'Provider synchronization is not configured'}
+                                    : 'Cached messages are stored on this device'}
                             </span>
                             <span className="hidden lg:inline">
                                 Private by design
                             </span>
                         </footer>
                     </section>
-                    <ReadingPane message={selectedMessage} />
+                    <ReadingPane
+                        message={selectedMessage}
+                        onCompose={startComposition}
+                        composePending={compositionRequest.processing}
+                        composeError={composeError}
+                        canCompose={accounts.some(
+                            (account) =>
+                                account.id ===
+                                    selectedMessage?.mail_account_id &&
+                                canSendFrom(account),
+                        )}
+                        mailboxes={mailboxes}
+                        openMailboxId={filters.mailbox}
+                        changing={messageChanges.processing}
+                        onChange={(action, mailbox) =>
+                            selectedMessage &&
+                            change([selectedMessage.id], action, { mailbox })
+                        }
+                    />
                 </main>
             </div>
+            <DeleteForGoodDialog
+                count={messageChanges.pendingDeletion?.length ?? null}
+                onConfirm={messageChanges.confirmDeletion}
+                onCancel={messageChanges.cancelDeletion}
+            />
+            <ComposeMessageDialog
+                key={
+                    composeDraft
+                        ? `${composeDraft.mode}-${composeDraft.original_message}-${compositionVersion}`
+                        : 'new'
+                }
+                composition={composeDraft}
+                accounts={accounts}
+                selectedAccountId={filters.account}
+                open={composeOpen}
+                onOpenChange={setComposeOpen}
+                online={online}
+            />
             <Dialog
                 open={notice !== null}
                 onOpenChange={(open) => {
@@ -385,16 +538,16 @@ export default function MailIndex({
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>
-                            {notice === 'compose'
-                                ? 'Compose is not available yet'
-                                : 'Your local mail workspace'}
-                        </DialogTitle>
+                        <DialogTitle>About Letter</DialogTitle>
                         <DialogDescription>
-                            {notice === 'compose'
-                                ? 'Sending and draft saving will be enabled after secure account connections are implemented. You can browse and search your cached messages now.'
-                                : 'This first version reads mail already stored on this device. Account setup, provider synchronization, and message actions are the next steps. Reload refreshes the local cache view.'}
+                            Letter keeps your mail on this device. While it is
+                            open, it checks your accounts for new mail every
+                            five minutes. Changes you make offline are sent to
+                            your mail server when you are back online.
                         </DialogDescription>
+                        <p className="text-muted-foreground text-xs">
+                            Version {version}
+                        </p>
                     </DialogHeader>
                 </DialogContent>
             </Dialog>

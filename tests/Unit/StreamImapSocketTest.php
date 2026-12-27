@@ -50,6 +50,21 @@ test('real socket transport negotiates verified TLS and authenticates', function
     });
 })->with(['tls', 'starttls'])->group('imap-sockets');
 
+test('real socket transport reads a split message literal', function () {
+    withLocalImapServer('literal', function (int $port, string $certPath): void {
+        $client = new RawImapClient(new StreamImapSocket(caFile: $certPath));
+        $client->open(new ImapConnectionSettings('localhost', $port, 'tls', 'test-user', 'test-password'));
+        try {
+            expect($client->listMailboxes(5))->toBe([['name' => 'INBOX', 'kind' => 'inbox']]);
+            expect($client->examine('INBOX', 5))->toBe(['uid_validity' => '7', 'uid_next' => '2']);
+            expect($client->searchUids(1, 1, 5))->toBe(['1']);
+            expect($client->fetchMessage('1', 5)['raw'])->toContain("Subject: Literal\r\n\r\nHello");
+        } finally {
+            $client->close();
+        }
+    });
+})->group('imap-sockets');
+
 test('real socket transport rejects untrusted certificates and hostname mismatch', function (bool $trust, string $host) {
     withLocalImapServer('tls', function (int $port, string $certPath) use ($trust, $host): void {
         $client = new RawImapClient(new StreamImapSocket(caFile: $trust ? $certPath : null));
@@ -79,5 +94,22 @@ test('the total attempt budget bounds a server that keeps sending replies', func
         $client = new RawImapClient(new StreamImapSocket(maxDurationSeconds: 0.2, caFile: $certPath));
         expect(fn () => $client->connectAndAuthenticate(new ImapConnectionSettings('localhost', $port, 'tls', 'test-user', 'test-password')))
             ->toThrow(ImapTimeoutException::class);
+    });
+})->group('imap-sockets');
+
+test('real TLS socket fetches a message larger than two MB', function () {
+    withLocalImapServer('large-literal', function (int $port, string $certPath): void {
+        $client = new RawImapClient(new StreamImapSocket(caFile: $certPath));
+        $client->open(new ImapConnectionSettings('localhost', $port, 'tls', 'test-user', 'test-password'));
+        try {
+            $client->listMailboxes(5);
+            $client->examine('INBOX', 5);
+            $client->searchUids(1, 1, 5);
+            $message = $client->fetchMessage('1', 5);
+            expect($message['raw'])->toStartWith("From: Test <test@example.test>\r\nSubject: Literal\r\n\r\nHello");
+            expect(strlen($message['raw']))->toBe(3145785);
+        } finally {
+            $client->close();
+        }
     });
 })->group('imap-sockets');

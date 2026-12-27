@@ -9,11 +9,17 @@ use Throwable;
 
 class NativeCredentialCipher implements CredentialCipher
 {
-    public function __construct(private System $system) {}
+    /**
+     * Electron safeStorage uses DPAPI on Windows and the Keychain on macOS.
+     * Linux may silently fall back to its insecure basic_text backend.
+     */
+    private const PROTECTED_PLATFORMS = ['Windows', 'Darwin'];
+
+    public function __construct(private System $system, private string $osFamily = PHP_OS_FAMILY) {}
 
     public function available(): bool
     {
-        if (! config('nativephp-internal.running') || PHP_OS_FAMILY !== 'Windows') {
+        if (! config('nativephp-internal.running') || ! in_array($this->osFamily, self::PROTECTED_PLATFORMS, true)) {
             return false;
         }
 

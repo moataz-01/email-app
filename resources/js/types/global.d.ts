@@ -10,6 +10,10 @@ declare module '@inertiajs/core' {
         sharedPageProps: {
             name: string;
             sidebarOpen: boolean;
+            /** Running inside the Letter desktop app, not browser development. */
+            desktopApp: boolean;
+            /** Installed Letter version, for example "0.1.0". */
+            version: string;
             [key: string]: unknown;
         };
     }

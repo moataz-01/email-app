@@ -66,6 +66,15 @@ export default defineConfig({
         htmlWhitespaceSensitivity: 'css',
         ignorePatterns: [
             '.github/**',
+            // Written by Laravel Boost, which would undo our formatting.
+            '.agents/**',
+            '.claude/**',
+            '.codex/**',
+            '.mcp.json',
+            'AGENTS.md',
+            'CLAUDE.md',
+            'boost.json',
+            'opencode.json',
             'composer.json',
             'resources/js/components/ui/*',
             'resources/views/mail/*',

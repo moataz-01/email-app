@@ -1,7 +1,10 @@
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"
 
-[mcp_servers.laravel-boost.tools.record-rule]
-approval_mode = "approve"
+[sandbox_workspace_write]
+network_access = true
 
 [mcp_servers.laravel-boost]
-command = "wsl.exe"
-args = ["/usr/bin/php8.5", "/home/moataz/projects/email-app/artisan", "boost:mcp"]
+command = "php"
+args = ["artisan", "boost:mcp"]

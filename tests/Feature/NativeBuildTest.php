@@ -62,6 +62,36 @@ test('packaging excludes development configuration caches while retaining app so
     $disk->assertExists('build/app/app/example.php');
 });
 
+test('packaging leaves out development files, server rendering output and private local files', function (string $path) {
+    $disk = Storage::fake('native-build');
+    $disk->put('source/'.$path, 'not for users');
+    $disk->put('source/app/example.php', 'app source');
+    $disk->put('source/public/build/manifest.json', 'built assets');
+    $disk->put('source/resources/views/app.blade.php', 'app view');
+    $builder = new NativeBuild($disk->path('build'), $disk->path('source'));
+
+    $builder->copyToBuildDirectory();
+
+    $disk->assertMissing('build/app/'.$path);
+    $disk->assertExists([
+        'build/app/app/example.php', 'build/app/public/build/manifest.json', 'build/app/resources/views/app.blade.php',
+    ]);
+})->with([
+    'tests' => 'tests/Feature/ExampleTest.php',
+    'documents' => 'docs/milestones.md',
+    'workflows' => '.github/workflows/release.yml',
+    'assistant settings' => '.claude/settings.local.json',
+    'assistant skills' => '.agents/skills/example/SKILL.md',
+    'project rules' => '.ai/rules/app.md',
+    'editor settings' => '.vscode/settings.json',
+    'tool server settings' => '.mcp.json',
+    'other environments' => '.env.production',
+    'server rendering bundle' => 'bootstrap/ssr/ssr.js',
+    'private storage' => 'storage/app/private/export.eml',
+    'storage keys' => 'storage/oauth-private.key',
+    'development server marker' => 'public/hot',
+]);
+
 test('an invalid build timeout fails before running composer', function () {
     config(['nativephp.build.composer_timeout' => 0]);
     Process::preventStrayProcesses();
@@ -70,4 +100,24 @@ test('an invalid build timeout fails before running composer', function () {
     expect(fn () => app(Builder::class)->pruneVendorDirectory())->toThrow(InvalidArgumentException::class);
 
     Process::assertNothingRan();
+});
+
+test('the bundled environment keeps sign-in client settings but strips real secrets', function () {
+    $disk = Storage::fake('native-build');
+    $disk->put('.env', implode("\n", [
+        'GOOGLE_OAUTH_CLIENT_ID=google-client',
+        'GOOGLE_OAUTH_CLIENT_SECRET_DESKTOP=google-desktop-client-secret',
+        'MICROSOFT_OAUTH_CLIENT_ID=microsoft-client',
+        'AZURE_CLIENT_SECRET=signing-secret',
+        'MAIL_RELAY_SECRET=relay-secret',
+    ]));
+
+    (new NativeBuild($disk->path('')))->cleanEnvFile($disk->path('.env'));
+
+    expect($disk->get('.env'))
+        ->toContain('GOOGLE_OAUTH_CLIENT_ID=google-client')
+        ->toContain('GOOGLE_OAUTH_CLIENT_SECRET_DESKTOP=google-desktop-client-secret')
+        ->toContain('MICROSOFT_OAUTH_CLIENT_ID=microsoft-client')
+        ->not->toContain('signing-secret')
+        ->not->toContain('relay-secret');
 });

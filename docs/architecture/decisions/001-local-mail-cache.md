@@ -14,6 +14,8 @@ Use the active Laravel database connection: NativePHP's local SQLite in desktop 
 
 Keep message content separate from mailbox membership. `mailbox_messages` relates a message to one or more folders/labels and holds IMAP UID and UIDVALIDITY as decimal strings. Gmail message IDs and thread IDs are account-scoped opaque strings. RFC Message-ID is metadata, never a unique identity or sufficient evidence to merge messages. IMAP copies may remain separate messages until a provider supplies reliable cross-folder identity.
 
+POP3 messages (M8) are identified by the server's UIDL unique ID as the account-scoped `provider_id` `pop3:{uidl}`, compared byte for byte. They belong to a local Inbox with no UID or UIDVALIDITY. POP3 is download-and-keep: a message that leaves the server stays in the local cache, and Letter removes a server copy only when the user chose a removal period and the local copy is at least that old.
+
 On MySQL/MariaDB, opaque provider identifiers use VARBINARY(1020), preserving case, Unicode bytes and trailing spaces instead of inheriting a case-insensitive collation. SQLite already uses binary string comparison. The binary-identity forward migration preserves existing data; its rollback to text can fail if distinct identifiers would collide, so use forward fixes for populated caches.
 
 Use composite foreign keys to reject cross-account thread, membership, and sync-state references, including writes outside Eloquent. Bodies live separately from list metadata; attachment rows hold metadata only. Lists use stable date/ID cursor pagination. Sync cursors are opaque strings and are scoped to an account or a mailbox.

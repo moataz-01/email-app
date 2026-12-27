@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 /**
  * @property CarbonImmutable $received_at
  * @property int $attachments_count
+ * @property-read MailMessageBody|null $body
  */
 #[Fillable(['mail_account_id', 'mail_thread_id', 'provider_id', 'message_id_header', 'subject', 'from_name', 'from_email', 'snippet', 'received_at', 'is_read', 'is_starred'])]
 class MailMessage extends Model

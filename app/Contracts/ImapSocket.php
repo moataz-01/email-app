@@ -12,5 +12,7 @@ interface ImapSocket
 
     public function readLine(float $timeoutSeconds): string;
 
+    public function readBytes(int $length, float $timeoutSeconds): string;
+
     public function close(): void;
 }

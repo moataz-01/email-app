@@ -9,12 +9,19 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['mail_message_id', 'text', 'html'])]
-#[Hidden(['html'])]
+/** @property list<string>|null $references */
+#[Fillable(['mail_message_id', 'text', 'html', 'raw', 'references', 'notice'])]
+#[Hidden(['html', 'raw', 'references'])]
 class MailMessageBody extends Model
 {
     /** @use HasFactory<MailMessageBodyFactory> */
     use HasFactory;
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return ['references' => 'array'];
+    }
 
     /** @return BelongsTo<MailMessage, $this> */
     public function message(): BelongsTo

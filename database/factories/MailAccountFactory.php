@@ -17,4 +17,16 @@ class MailAccountFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
         ];
     }
+
+    /** A POP3 account with implicit-TLS POP3 and STARTTLS SMTP servers; passwords are stored separately. */
+    public function pop3(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'provider' => 'pop3_smtp',
+            'pop3_host' => 'pop.example.test', 'pop3_port' => 995, 'pop3_encryption' => 'tls',
+            'pop3_username' => $attributes['email'],
+            'smtp_host' => 'smtp.example.test', 'smtp_port' => 587, 'smtp_encryption' => 'starttls',
+            'smtp_username' => $attributes['email'],
+        ]);
+    }
 }

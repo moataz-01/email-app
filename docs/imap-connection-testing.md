@@ -13,7 +13,7 @@ Use the existing Windows project installation and its configured NativePHP runti
 1. On **Add your email**, select **Test IMAP connection first**. If accounts already exist, open **Accounts → Test IMAP without saving an account**.
 2. Enter your provider's IMAP hostname, port, connection security, username, and password or app password. Follow the provider's settings; typical ports are **993 with SSL/TLS** or **143 with STARTTLS**. SMTP details are not needed for this test.
 3. Click **Test IMAP connection**. The app opens a real encrypted socket and attempts authentication. It does not save the password, create an account, send mail, or download messages. The password field clears after every attempt.
-4. **IMAP login succeeded** means the provider accepted that login. To configure a saved account, return to **Add your email**, enter IMAP and SMTP settings, and save. Windows secure storage must be available. You can then test both protocols from **Accounts → Test connection**.
+4. **IMAP login succeeded** means the provider accepted that login. To configure a saved account, return to **Add your email**, enter IMAP and SMTP settings, and save. Secure storage (Windows or macOS desktop app) must be available. You can then test both protocols from **Accounts → Test connection**.
 
 The test supports password/app-password authentication via SASL PLAIN or IMAP LOGIN, always inside verified TLS. OAuth-only accounts need the later OAuth sign-in feature. A successful test does not populate the inbox; mailbox discovery and email synchronization are still pending.
 

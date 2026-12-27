@@ -1,0 +1,319 @@
+name: release
+
+# A v* tag (for example v0.1.0) runs the tests, builds installers for Windows and macOS, checks them,
+# and only then creates one draft GitHub Release. The in-app updater sees it once you publish the draft.
+# docs/release.md explains the setup and the steps after this workflow.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+#   NATIVEPHP_APP_ID         Required. Reverse-DNS bundle ID, e.g. com.yourcompany.letter.
+#                            Never change it after the first public release.
+#   NATIVEPHP_APP_AUTHOR, NATIVEPHP_APP_COPYRIGHT, NATIVEPHP_APP_WEBSITE   Optional.
+#   GOOGLE_OAUTH_CLIENT_ID, MICROSOFT_OAUTH_CLIENT_ID, MICROSOFT_OAUTH_TENANT
+#                            Optional. Enable Sign in with Google/Microsoft (ADR-007).
+#                            Without a client ID, that provider's sign-in is switched off.
+#
+# Secrets. Without a system's signing secrets its installer is unsigned, and the draft is marked as an
+# unsigned pre-release, which the updater ignores. Setting only some of them stops the release.
+#   macOS:   MAC_CERTIFICATE_P12_BASE64, MAC_CERTIFICATE_PASSWORD (Developer ID Application),
+#            NATIVEPHP_APPLE_ID, NATIVEPHP_APPLE_ID_PASS (app-specific password), NATIVEPHP_APPLE_TEAM_ID
+#   Windows: AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, NATIVEPHP_AZURE_PUBLISHER_NAME,
+#            NATIVEPHP_AZURE_ENDPOINT, NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME,
+#            NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME (Azure Trusted Signing)
+#   OAuth:   GOOGLE_OAUTH_CLIENT_SECRET_DESKTOP (Google Desktop-app client secret; Google documents
+#            it as non-confidential, and it ships inside the app)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check release details
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.details.outputs.version }}
+      mac_signed: ${{ steps.signing.outputs.mac }}
+      win_signed: ${{ steps.signing.outputs.win }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version, identity and release notes
+        id: details
+        env:
+          APP_ID: ${{ vars.NATIVEPHP_APP_ID }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Use a tag like v0.1.0. $GITHUB_REF_NAME is not a version the updater can compare."
+            exit 1
+          fi
+          if [ -z "$APP_ID" ] || [ "$APP_ID" = "com.nativephp.app" ]; then
+            echo "::error::Set the NATIVEPHP_APP_ID repository variable to your own bundle ID before releasing."
+            exit 1
+          fi
+          bash .github/scripts/check-owner-details.sh "docs/releases/$version.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing setup
+        id: signing
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          NATIVEPHP_APPLE_ID: ${{ secrets.NATIVEPHP_APPLE_ID }}
+          NATIVEPHP_APPLE_ID_PASS: ${{ secrets.NATIVEPHP_APPLE_ID_PASS }}
+          NATIVEPHP_APPLE_TEAM_ID: ${{ secrets.NATIVEPHP_APPLE_TEAM_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          NATIVEPHP_AZURE_PUBLISHER_NAME: ${{ secrets.NATIVEPHP_AZURE_PUBLISHER_NAME }}
+          NATIVEPHP_AZURE_ENDPOINT: ${{ secrets.NATIVEPHP_AZURE_ENDPOINT }}
+          NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME: ${{ secrets.NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME }}
+          NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME: ${{ secrets.NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME }}
+        run: |
+          check() {
+            local system="$1" missing=() present=0 name
+            shift
+            for name in "$@"; do
+              if [ -n "${!name}" ]; then present=$((present + 1)); else missing+=("$name"); fi
+            done
+            if [ "$present" -gt 0 ] && [ "${#missing[@]}" -gt 0 ]; then
+              echo "::error::$system signing is only partly set up. Missing secrets: ${missing[*]}"
+              exit 1
+            fi
+            if [ "$present" -eq 0 ]; then
+              echo "::warning::No signing secrets for $system. Its installer will be unsigned."
+              signed=false
+            else
+              signed=true
+            fi
+          }
+          check macOS MAC_CERTIFICATE_P12_BASE64 MAC_CERTIFICATE_PASSWORD \
+            NATIVEPHP_APPLE_ID NATIVEPHP_APPLE_ID_PASS NATIVEPHP_APPLE_TEAM_ID
+          echo "mac=$signed" >> "$GITHUB_OUTPUT"
+          check Windows AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET \
+            NATIVEPHP_AZURE_PUBLISHER_NAME NATIVEPHP_AZURE_ENDPOINT \
+            NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME
+          echo "win=$signed" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: prepare
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: ${{ matrix.name }}
+    needs: [prepare, tests]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+
+    strategy:
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+            os: win
+            arch: x64
+          # Both Mac architectures are built together, because they share one update file.
+          - name: macOS
+            runner: macos-latest
+            os: mac
+            arch: all
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          # NativePHP bundles the PHP minor version that runs the build.
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          composer install --no-interaction --prefer-dist
+          npm ci
+
+      - name: Prepare release environment
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APP_ID: ${{ vars.NATIVEPHP_APP_ID }}
+          APP_AUTHOR: ${{ vars.NATIVEPHP_APP_AUTHOR }}
+          APP_COPYRIGHT: ${{ vars.NATIVEPHP_APP_COPYRIGHT }}
+          APP_WEBSITE: ${{ vars.NATIVEPHP_APP_WEBSITE }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET_DESKTOP: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET_DESKTOP }}
+          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_OAUTH_CLIENT_ID }}
+          MICROSOFT_TENANT: ${{ vars.MICROSOFT_OAUTH_TENANT }}
+        run: |
+          cp .env.example .env
+          php artisan key:generate --ansi
+          php -r '
+            $path = ".env";
+            $env = file_get_contents($path);
+            foreach (array_slice($argv, 1) as $pair) {
+                [$key, $value] = explode("=", $pair, 2);
+                if ($value === "") {
+                    continue;
+                }
+                $line = $key."=\"".addcslashes($value, "\"\\\\")."\"";
+                $pattern = "/^".preg_quote($key, "/")."=.*$/m";
+                $env = preg_match($pattern, $env)
+                    ? preg_replace_callback($pattern, fn () => $line, $env)
+                    : rtrim($env)."\n".$line."\n";
+            }
+            file_put_contents($path, $env);
+          ' \
+            "APP_ENV=production" \
+            "APP_DEBUG=false" \
+            "NATIVEPHP_APP_VERSION=$VERSION" \
+            "NATIVEPHP_APP_ID=$APP_ID" \
+            "NATIVEPHP_APP_AUTHOR=$APP_AUTHOR" \
+            "NATIVEPHP_APP_COPYRIGHT=$APP_COPYRIGHT" \
+            "NATIVEPHP_APP_WEBSITE=$APP_WEBSITE" \
+            "NATIVEPHP_UPDATER_PROVIDER=github" \
+            "GITHUB_OWNER=${GITHUB_REPOSITORY%%/*}" \
+            "GITHUB_REPO=${GITHUB_REPOSITORY#*/}" \
+            "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_CLIENT_ID" \
+            "GOOGLE_OAUTH_CLIENT_SECRET_DESKTOP=$GOOGLE_CLIENT_SECRET_DESKTOP" \
+            "MICROSOFT_OAUTH_CLIENT_ID=$MICROSOFT_CLIENT_ID" \
+            "MICROSOFT_OAUTH_TENANT=$MICROSOFT_TENANT"
+          php artisan config:show nativephp.app_id
+          php artisan config:show nativephp.version
+
+      # Each system only sees its own signing secrets: electron-builder would otherwise use the Mac
+      # certificate to sign the Windows installer, and an empty CSC_LINK breaks the Mac build.
+      - name: Build Windows installer
+        if: matrix.os == 'win'
+        shell: bash
+        run: php artisan native:build win ${{ matrix.arch }} --no-interaction
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          NATIVEPHP_AZURE_PUBLISHER_NAME: ${{ secrets.NATIVEPHP_AZURE_PUBLISHER_NAME }}
+          NATIVEPHP_AZURE_ENDPOINT: ${{ secrets.NATIVEPHP_AZURE_ENDPOINT }}
+          NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME: ${{ secrets.NATIVEPHP_AZURE_CERTIFICATE_PROFILE_NAME }}
+          NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME: ${{ secrets.NATIVEPHP_AZURE_CODE_SIGNING_ACCOUNT_NAME }}
+
+      - name: Build macOS installers
+        if: matrix.os == 'mac'
+        shell: bash
+        run: |
+          if [ -n "$MAC_CERTIFICATE" ]; then
+            export CSC_LINK="$MAC_CERTIFICATE" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          php artisan native:build mac ${{ matrix.arch }} --no-interaction
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          NATIVEPHP_APPLE_ID: ${{ secrets.NATIVEPHP_APPLE_ID }}
+          NATIVEPHP_APPLE_ID_PASS: ${{ secrets.NATIVEPHP_APPLE_ID_PASS }}
+          NATIVEPHP_APPLE_TEAM_ID: ${{ secrets.NATIVEPHP_APPLE_TEAM_ID }}
+
+      - name: Check installers and update files
+        shell: bash
+        run: bash .github/scripts/check-installers.sh ${{ matrix.os }} "$VERSION" nativephp/electron/dist
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+
+      - name: Check Windows signatures
+        if: matrix.os == 'win' && needs.prepare.outputs.win_signed == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem nativephp/electron/dist/*-setup.exe) + @(Get-Item nativephp/electron/dist/win-unpacked/letter.exe)
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file
+            "$($file.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') {
+              Write-Output "::error::$($file.Name) has no valid signature."
+              exit 1
+            }
+          }
+
+      # NativePHP only logs notarization errors, so ask macOS itself.
+      - name: Check macOS signatures and notarization
+        if: matrix.os == 'mac' && needs.prepare.outputs.mac_signed == 'true'
+        shell: bash
+        run: |
+          for app in nativephp/electron/dist/mac-arm64/Letter.app nativephp/electron/dist/mac/Letter.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+          done
+
+      - name: Keep installers for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            nativephp/electron/dist/*.exe
+            nativephp/electron/dist/*.dmg
+            nativephp/electron/dist/*.zip
+            nativephp/electron/dist/*.blockmap
+            nativephp/electron/dist/latest*.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    name: Create draft release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SIGNED: ${{ needs.prepare.outputs.mac_signed == 'true' && needs.prepare.outputs.win_signed == 'true' }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::A release for $GITHUB_REF_NAME already exists. Delete that draft first, or use a new version."
+            exit 1
+          fi
+          options=(--draft --verify-tag --notes-file "docs/releases/$VERSION.md")
+          if [ "$SIGNED" = "true" ]; then
+            options+=(--title "Letter $VERSION")
+          else
+            options+=(--title "Letter $VERSION (unsigned test build)" --prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" installers/* "${options[@]}"

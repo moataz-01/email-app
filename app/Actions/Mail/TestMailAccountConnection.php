@@ -3,48 +3,43 @@
 namespace App\Actions\Mail;
 
 use App\Contracts\ImapConnectionTester;
+use App\Contracts\Pop3ConnectionTester;
 use App\Contracts\SmtpConnectionTester;
 use App\Models\MailAccount;
-use App\Services\Credentials\CredentialStore;
-use App\Services\Mail\ConnectionTesting\ImapConnectionSettings;
 use App\Services\Mail\ConnectionTesting\MailAccountConnectionTestOutcome;
-use App\Services\Mail\ConnectionTesting\SmtpConnectionSettings;
+use App\Services\Mail\ConnectionTesting\Pop3ConnectionSettings;
+use App\Services\Mail\MailServerConnections;
 
 class TestMailAccountConnection
 {
     public function __construct(
-        private CredentialStore $credentials,
+        private MailServerConnections $connections,
         private ImapConnectionTester $imap,
+        private Pop3ConnectionTester $pop3,
         private SmtpConnectionTester $smtp,
     ) {}
 
+    /**
+     * Test the account's incoming server (IMAP or POP3) and its SMTP server, and record both results.
+     */
     public function handle(MailAccount $account): MailAccountConnectionTestOutcome
     {
-        $secrets = $this->credentials->get($account);
+        $usesPop3 = $account->usesPop3();
+        $incomingSettings = $usesPop3 ? $this->connections->pop3($account) : $this->connections->imap($account);
+        $smtpSettings = $this->connections->smtp($account);
 
-        $imapResult = $this->imap->test(new ImapConnectionSettings(
-            host: $account->imap_host,
-            port: $account->imap_port,
-            encryption: $account->imap_encryption,
-            username: $account->imap_username,
-            password: $secrets['imap_password'],
-        ));
-
-        $smtpResult = $this->smtp->test(new SmtpConnectionSettings(
-            host: $account->smtp_host,
-            port: $account->smtp_port,
-            encryption: $account->smtp_encryption,
-            username: $account->smtp_username,
-            password: $secrets['smtp_password'],
-        ));
+        $incomingResult = $incomingSettings instanceof Pop3ConnectionSettings
+            ? $this->pop3->test($incomingSettings)
+            : $this->imap->test($incomingSettings);
+        $smtpResult = $this->smtp->test($smtpSettings);
 
         $account->update([
-            'imap_status' => $imapResult->successful ? 'connected' : 'failed',
+            ($usesPop3 ? 'pop3_status' : 'imap_status') => $incomingResult->successful ? 'connected' : 'failed',
             'smtp_status' => $smtpResult->successful ? 'connected' : 'failed',
-            'status' => ($imapResult->successful && $smtpResult->successful) ? 'connected' : 'connection_failed',
+            'status' => ($incomingResult->successful && $smtpResult->successful) ? 'connected' : 'connection_failed',
             'last_connection_tested_at' => now(),
         ]);
 
-        return new MailAccountConnectionTestOutcome($imapResult, $smtpResult);
+        return new MailAccountConnectionTestOutcome($incomingResult, $smtpResult, $usesPop3 ? 'POP3' : 'IMAP');
     }
 }
